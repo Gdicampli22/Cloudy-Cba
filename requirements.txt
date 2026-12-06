@@ -1,0 +1,11 @@
+streamlit
+pillow
+numpy
+scipy
+pandas
+scikit-learn
+joblib
+google-genai
+torch
+torchvision
+transformers
