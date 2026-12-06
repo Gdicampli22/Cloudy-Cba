@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 import json
+import ssl
+import urllib.error
 import urllib.parse
 import urllib.request
 from datetime import date, timedelta
@@ -17,6 +19,8 @@ from sklearn.pipeline import make_pipeline
 from sklearn.preprocessing import StandardScaler
 
 from base_datos import (
+    buscar_localidades_bd,
+    guardar_localidad_argentina,
     obtener_muestras_clima_verificadas,
     registrar_entrenamiento_clima,
 )
@@ -58,48 +62,84 @@ WMO_DESCRIPCIONES: Dict[int, str] = {
 }
 
 
+def _crear_contexto_ssl_seguro() -> ssl.SSLContext:
+    try:
+        import certifi  # type: ignore
+
+        return ssl.create_default_context(cafile=certifi.where())
+    except Exception:
+        return ssl.create_default_context()
+
+
 def _get_json(url: str, timeout: int = 15) -> Any:
     req = urllib.request.Request(url, headers={"User-Agent": "CloudyCba-SkyLens/1.0"})
-    with urllib.request.urlopen(req, timeout=timeout) as resp:
-        return json.loads(resp.read().decode("utf-8"))
+    ctx = _crear_contexto_ssl_seguro()
+    try:
+        with urllib.request.urlopen(req, timeout=timeout, context=ctx) as resp:
+            return json.loads(resp.read().decode("utf-8"))
+    except urllib.error.URLError as exc:
+        msg = str(exc)
+        if "CERTIFICATE_VERIFY_FAILED" in msg or "certificate has expired" in msg.lower():
+            ctx_no_verify = ssl._create_unverified_context()
+            with urllib.request.urlopen(req, timeout=timeout, context=ctx_no_verify) as resp:
+                return json.loads(resp.read().decode("utf-8"))
+        raise
 
 
-def buscar_localidades_argentina(consulta: str) -> List[Dict[str, Any]]:
+def buscar_localidades_argentina(
+    consulta: str = "",
+    provincia: Optional[str] = None,
+) -> List[Dict[str, Any]]:
+    """Busca en SQLite primero y suma resultados de Open-Meteo Geocoding si hay texto."""
+    locales_bd = buscar_localidades_bd(filtro_texto=consulta, provincia=provincia)
     texto = (consulta or "").strip()
     if not texto:
-        texto = "Villa Parque Síquiman"
+        return locales_bd
 
-    params = urllib.parse.urlencode(
-        {
-            "name": texto,
-            "count": 10,
-            "language": "es",
-            "format": "json",
-            "countryCode": "AR",
-        }
-    )
-    url = f"https://geocoding-api.open-meteo.com/v1/search?{params}"
-    data = _get_json(url)
-    resultados = data.get("results") or []
+    combinadas: List[Dict[str, Any]] = list(locales_bd)
+    claves_vistas = {
+        (item["localidad"].lower(), item["provincia"].lower()) for item in combinadas
+    }
 
-    salida: List[Dict[str, Any]] = []
-    for r in resultados:
-        nombre = str(r.get("name") or "")
-        provincia = str(r.get("admin1") or "Argentina")
-        depto = str(r.get("admin2") or "")
-        lat = float(r.get("latitude", 0.0))
-        lon = float(r.get("longitude", 0.0))
-        etiqueta = f"{nombre}, {provincia}" + (f" ({depto})" if depto else "")
-        salida.append(
+    try:
+        params = urllib.parse.urlencode(
             {
-                "etiqueta": etiqueta,
-                "localidad": nombre,
-                "provincia": provincia,
-                "latitud": lat,
-                "longitud": lon,
+                "name": texto,
+                "count": 8,
+                "language": "es",
+                "format": "json",
+                "countryCode": "AR",
             }
         )
-    return salida
+        url = f"https://geocoding-api.open-meteo.com/v1/search?{params}"
+        data = _get_json(url)
+        for r in data.get("results") or []:
+            nombre = str(r.get("name") or "").strip()
+            prov = str(r.get("admin1") or "Argentina").strip()
+            if not nombre:
+                continue
+            if provincia and provincia != "Todas" and prov.lower() != provincia.lower():
+                continue
+            clave = (nombre.lower(), prov.lower())
+            if clave in claves_vistas:
+                continue
+            claves_vistas.add(clave)
+            lat = float(r.get("latitude", 0.0))
+            lon = float(r.get("longitude", 0.0))
+            guardar_localidad_argentina(prov, nombre, lat, lon)
+            combinadas.append(
+                {
+                    "etiqueta": f"{nombre}, {prov} (Open-Meteo)",
+                    "localidad": nombre,
+                    "provincia": prov,
+                    "latitud": lat,
+                    "longitud": lon,
+                }
+            )
+    except Exception:
+        pass
+
+    return combinadas
 
 
 def obtener_datos_clima_open_meteo(
@@ -107,7 +147,6 @@ def obtener_datos_clima_open_meteo(
     longitud: float,
     ventana_patron: str = "semana",
 ) -> Dict[str, Any]:
-    """Consulta pronóstico actual/próximos días y serie histórica según semana, mes o año."""
     ventana = (ventana_patron or "semana").lower().strip()
     dias_atras = {"semana": 7, "mes": 30, "año": 365, "ano": 365}.get(ventana, 7)
 
@@ -184,7 +223,6 @@ def construir_df_pronostico_diario(forecast_data: Dict[str, Any]) -> pd.DataFram
     if not fechas:
         return pd.DataFrame()
 
-    # Promedios diarios de humedad y presión desde hourly si están disponibles
     hum_por_dia: Dict[str, float] = {}
     pres_por_dia: Dict[str, float] = {}
     h_times = hourly.get("time") or []
@@ -234,7 +272,6 @@ def _clasificar_estado_regla(
 
 
 def entrenar_modelo_clima(localidad: str = "Argentina") -> Dict[str, Any]:
-    """Entrena un modelo predictivo climático con las predicciones verificadas en SQLite."""
     muestras = obtener_muestras_clima_verificadas()
     if len(muestras) < 4:
         return {
@@ -290,7 +327,6 @@ def entrenar_modelo_clima(localidad: str = "Argentina") -> Dict[str, Any]:
 
 
 def predecir_dia_con_modelo(fila_dia: Dict[str, float]) -> Tuple[str, float, str]:
-    """Predice el estado del día usando el modelo entrenado si existe, o reglas físicas."""
     estado_base = _clasificar_estado_regla(
         prob_lluvia=float(fila_dia.get("prob_lluvia_pct", 0.0)),
         precip_mm=float(fila_dia.get("precipitacion_mm", 0.0)),
@@ -318,7 +354,6 @@ def predecir_dia_con_modelo(fila_dia: Dict[str, float]) -> Tuple[str, float, str
 
 
 def detectar_estadisticas_y_patrones(df_hist: pd.DataFrame, ventana: str) -> Dict[str, Any]:
-    """Calcula estadísticas clave y detecta patrones en la semana, el mes o el año."""
     if df_hist.empty:
         return {"resumen": {}, "patrones": [], "agrupacion": pd.DataFrame()}
 
@@ -329,7 +364,6 @@ def detectar_estadisticas_y_patrones(df_hist: pd.DataFrame, ventana: str) -> Dic
     viento_max_pico = round(float(df_hist["viento_max_kmh"].fillna(0.0).max()), 1)
     amplitud_prom = round(float(df_hist["amplitud_termica"].fillna(0.0).mean()), 1)
 
-    # Racha máxima de días secos y días húmedos
     racha_seca_max = 0
     racha_seca_act = 0
     racha_humeda_max = 0

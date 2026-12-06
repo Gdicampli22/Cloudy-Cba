@@ -265,150 +265,191 @@ with tab_diag:
             if reg["id"] in ids_sesion
         }
 
-        def _etiqueta_selector(idx: int) -> str:
-            r = resultados[idx]
-            fb = feedback_por_id.get(r["analisis_id"])
-            marca = " · [Revisada]" if (fb and fb.get("es_correcta") is not None) else ""
-            return f"#{r['analisis_id']} · {r['nombre']} → {r['ficha']['nombre_es']} ({r['res'].confianza}%){marca}"
-
-        idx_sel = st.selectbox(
-            "Seleccioná una foto del lote actual:",
-            options=range(len(resultados)),
-            format_func=_etiqueta_selector,
+        st.markdown('<div class="weather-card">', unsafe_allow_html=True)
+        st.markdown(f"### 📋 Resultados del lote ({len(resultados)} foto(s))")
+        st.dataframe(
+            pd.DataFrame(
+                [
+                    {
+                        "ID": r["analisis_id"],
+                        "Archivo": r["nombre"],
+                        "Peso (KB)": r["peso_kb"],
+                        "Tipo de nube": r["ficha"]["nombre_es"],
+                        "Confianza (%)": r["res"].confianza,
+                        "Piso": r["ficha"]["piso"],
+                        "Motor": r["res"].metodo,
+                        "Estado": (
+                            "Revisada"
+                            if (
+                                feedback_por_id.get(r["analisis_id"])
+                                and feedback_por_id[r["analisis_id"]].get("es_correcta") is not None
+                            )
+                            else "Pendiente"
+                        ),
+                    }
+                    for r in resultados
+                ]
+            ),
+            use_container_width=True,
+            hide_index=True,
         )
-        item = resultados[idx_sel]
-        res = item["res"]
-        ficha = item["ficha"]
-        fb_actual = feedback_por_id.get(item["analisis_id"])
 
-        col_izq, col_der = st.columns([1, 1.85], gap="large")
+        vista_modo = st.radio(
+            "Modo de visualización en detalle:",
+            options=["todas", "una"],
+            format_func=lambda m: "Mostrar todas las fotos del lote a la vez" if m == "todas" else "Mostrar solo una foto elegida",
+            horizontal=True,
+        )
 
-        with col_izq:
-            st.markdown('<div class="weather-card">', unsafe_allow_html=True)
-            st.image(
-                item["imagen"],
-                caption=f"{item['nombre']} ({item['peso_kb']} KB) · ID #{item['analisis_id']}",
-                use_container_width=True,
+        if vista_modo == "una":
+            nombres_fotos = [
+                f"#{r['analisis_id']} · {r['nombre']} → {r['ficha']['nombre_es']} ({r['res'].confianza}%)"
+                for r in resultados
+            ]
+            idx_sel = st.selectbox(
+                "Seleccioná una foto:",
+                options=range(len(resultados)),
+                format_func=lambda idx: nombres_fotos[idx],
             )
-            st.progress(
-                min(100, int(round(res.confianza))),
-                text=f"Confianza: {res.confianza}%",
-            )
-            with st.expander("Métricas visuales"):
-                st.json(res.metricas_visuales)
-            st.markdown("</div>", unsafe_allow_html=True)
+            items_a_mostrar = [resultados[idx_sel]]
+        else:
+            items_a_mostrar = resultados
+        st.markdown("</div>", unsafe_allow_html=True)
 
-        with col_der:
-            st.markdown('<div class="weather-card">', unsafe_allow_html=True)
-            st.markdown(
-                f'<span class="tag-chip">Piso: {ficha["piso"]}</span>'
-                f'<span class="tag-chip">Altura: {ficha["altitud_km"]}</span>'
-                f'<span class="tag-chip">Confianza: {res.confianza}%</span>',
-                unsafe_allow_html=True,
-            )
-            st.markdown(f"## {ficha['nombre_es']}")
-            st.caption(f"Motor: {res.metodo} · Etiqueta: `{res.etiqueta_modelo}`")
+        if "ultimo_msg_train" in st.session_state:
+            nivel_m, txt_m = st.session_state.pop("ultimo_msg_train")
+            if nivel_m == "success":
+                st.success(txt_m)
+            else:
+                st.warning(txt_m)
 
-            if fb_actual and fb_actual.get("es_correcta") is not None:
-                estado_txt_fb = (
-                    f"Marcada como CORRECTA ({fb_actual['etiqueta_real']})"
-                    if int(fb_actual["es_correcta"]) == 1
-                    else f"Corregida a {fb_actual['etiqueta_real']}"
+        for pos, item in enumerate(items_a_mostrar, start=1):
+            res = item["res"]
+            ficha = item["ficha"]
+            fb_actual = feedback_por_id.get(item["analisis_id"])
+
+            st.markdown(f"#### Foto {pos} de {len(items_a_mostrar)} · `{item['nombre']}` (#{item['analisis_id']})")
+            col_izq, col_der = st.columns([1, 1.85], gap="large")
+
+            with col_izq:
+                st.markdown('<div class="weather-card">', unsafe_allow_html=True)
+                st.image(
+                    item["imagen"],
+                    caption=f"{item['nombre']} ({item['peso_kb']} KB) · ID #{item['analisis_id']}",
+                    use_container_width=True,
                 )
-                st.success(f"Estado en SQLite: {estado_txt_fb}")
-
-            if res.alternativas:
-                alt_str = " · ".join(
-                    [
-                        f"**{catalogo_activo[k]['nombre_es']}** ({p}%)"
-                        for k, p in res.alternativas
-                        if k in catalogo_activo
-                    ]
+                st.progress(
+                    min(100, int(round(res.confianza))),
+                    text=f"Confianza: {res.confianza}%",
                 )
-                if alt_str:
-                    st.markdown(f"**Otras posibilidades:** {alt_str}")
+                with st.expander("Métricas visuales"):
+                    st.json(res.metricas_visuales)
+                st.markdown("</div>", unsafe_allow_html=True)
 
-            st.markdown(f"**Aspecto visual:** {ficha['aspecto']}")
-            st.markdown(f"**Composición:** {ficha['composicion']}")
-            st.markdown(
-                f'<div class="diag-box"><strong>Señal meteorológica:</strong> {ficha["senial_meteorologica"]}<br>'
-                f'<strong>Evolución esperada:</strong> {ficha["evolucion"]}</div>',
-                unsafe_allow_html=True,
-            )
-            st.markdown(f"**Relación con el terreno y relieve:** {ficha['relacion_terreno_geologia']}")
-            if res.diagnostico_extra:
-                st.info(f"**Observación IA:** {res.diagnostico_extra}")
-            st.markdown("</div>", unsafe_allow_html=True)
+            with col_der:
+                st.markdown('<div class="weather-card">', unsafe_allow_html=True)
+                st.markdown(
+                    f'<span class="tag-chip">Piso: {ficha["piso"]}</span>'
+                    f'<span class="tag-chip">Altura: {ficha["altitud_km"]}</span>'
+                    f'<span class="tag-chip">Confianza: {res.confianza}%</span>',
+                    unsafe_allow_html=True,
+                )
+                st.markdown(f"## {ficha['nombre_es']}")
+                st.caption(f"Motor: {res.metodo} · Etiqueta: `{res.etiqueta_modelo}`")
 
-            st.markdown('<div class="weather-card">', unsafe_allow_html=True)
-            st.markdown("### ✍️ Validar o corregir clasificación (alimenta el entrenamiento)")
-            idx_ver = 0
-            if fb_actual and fb_actual.get("es_correcta") is not None and int(fb_actual["es_correcta"]) == 0:
-                idx_ver = 1
-
-            veredicto = st.radio(
-                "¿La clasificación fue correcta?",
-                options=["correcta", "incorrecta"],
-                index=idx_ver,
-                format_func=lambda v: "✅ Sí, es correcta" if v == "correcta" else "❌ No, es otro tipo de nube",
-                horizontal=True,
-                key=f"veredicto_{item['analisis_id']}",
-            )
-            base_real = (
-                fb_actual["etiqueta_real"]
-                if (fb_actual and fb_actual.get("etiqueta_real") in claves_nube)
-                else res.clave_nube
-            )
-            idx_pred = claves_nube.index(base_real) if base_real in claves_nube else 0
-            etiqueta_real_sel = st.selectbox(
-                "Tipo de nube real (si fue incorrecta, elegí el correcto):",
-                options=claves_nube,
-                index=idx_pred,
-                format_func=lambda c: catalogo_activo[c]["nombre_es"],
-                disabled=(veredicto == "correcta"),
-                key=f"real_{item['analisis_id']}",
-            )
-            nota_fb = st.text_input(
-                "Nota opcional (ej. 'nube lenticular sobre sierra', 'base oscura con yunque'):",
-                value=(fb_actual.get("feedback_nota") or "") if fb_actual else "",
-                key=f"nota_{item['analisis_id']}",
-            )
-            c_fb1, c_fb2 = st.columns(2)
-            with c_fb1:
-                if st.button("💾 Guardar feedback en SQLite", key=f"btn_fb_{item['analisis_id']}", use_container_width=True):
-                    es_ok = veredicto == "correcta"
-                    real_final = res.clave_nube if es_ok else etiqueta_real_sel
-                    base_datos.guardar_feedback(
-                        analisis_id=item["analisis_id"],
-                        es_correcta=es_ok,
-                        etiqueta_real=real_final,
-                        nota=nota_fb,
+                if fb_actual and fb_actual.get("es_correcta") is not None:
+                    estado_txt_fb = (
+                        f"Marcada como CORRECTA ({fb_actual['etiqueta_real']})"
+                        if int(fb_actual["es_correcta"]) == 1
+                        else f"Corregida a {fb_actual['etiqueta_real']}"
                     )
-                    st.rerun()
-            with c_fb2:
-                if st.button("💾 Guardar y reentrenar modelo", key=f"btn_fb_train_{item['analisis_id']}", use_container_width=True):
-                    es_ok = veredicto == "correcta"
-                    real_final = res.clave_nube if es_ok else etiqueta_real_sel
-                    base_datos.guardar_feedback(
-                        analisis_id=item["analisis_id"],
-                        es_correcta=es_ok,
-                        etiqueta_real=real_final,
-                        nota=nota_fb,
-                    )
-                    r_tr = clasificador_nubes.entrenar_modelo_con_feedback()
-                    if r_tr["ok"]:
-                        st.session_state["ultimo_msg_train"] = ("success", f"Feedback guardado y {r_tr['mensaje']}")
-                    else:
-                        st.session_state["ultimo_msg_train"] = ("warning", str(r_tr["mensaje"]))
-                    st.rerun()
+                    st.success(f"Estado en SQLite: {estado_txt_fb}")
 
-            if "ultimo_msg_train" in st.session_state:
-                nivel_m, txt_m = st.session_state.pop("ultimo_msg_train")
-                if nivel_m == "success":
-                    st.success(txt_m)
-                else:
-                    st.warning(txt_m)
-            st.markdown("</div>", unsafe_allow_html=True)
+                if res.alternativas:
+                    alt_str = " · ".join(
+                        [
+                            f"**{catalogo_activo[k]['nombre_es']}** ({p}%)"
+                            for k, p in res.alternativas
+                            if k in catalogo_activo
+                        ]
+                    )
+                    if alt_str:
+                        st.markdown(f"**Otras posibilidades:** {alt_str}")
+
+                st.markdown(f"**Aspecto visual:** {ficha['aspecto']}")
+                st.markdown(f"**Composición:** {ficha['composicion']}")
+                st.markdown(
+                    f'<div class="diag-box"><strong>Señal meteorológica:</strong> {ficha["senial_meteorologica"]}<br>'
+                    f'<strong>Evolución esperada:</strong> {ficha["evolucion"]}</div>',
+                    unsafe_allow_html=True,
+                )
+                st.markdown(f"**Relación con el terreno y relieve:** {ficha['relacion_terreno_geologia']}")
+                if res.diagnostico_extra:
+                    st.info(f"**Observación IA:** {res.diagnostico_extra}")
+                st.markdown("</div>", unsafe_allow_html=True)
+
+                st.markdown('<div class="weather-card">', unsafe_allow_html=True)
+                st.markdown("### ✍️ Validar o corregir clasificación (alimenta el entrenamiento)")
+                idx_ver = 0
+                if fb_actual and fb_actual.get("es_correcta") is not None and int(fb_actual["es_correcta"]) == 0:
+                    idx_ver = 1
+
+                veredicto = st.radio(
+                    "¿La clasificación fue correcta?",
+                    options=["correcta", "incorrecta"],
+                    index=idx_ver,
+                    format_func=lambda v: "✅ Sí, es correcta" if v == "correcta" else "❌ No, es otro tipo de nube",
+                    horizontal=True,
+                    key=f"veredicto_{item['analisis_id']}",
+                )
+                base_real = (
+                    fb_actual["etiqueta_real"]
+                    if (fb_actual and fb_actual.get("etiqueta_real") in claves_nube)
+                    else res.clave_nube
+                )
+                idx_pred = claves_nube.index(base_real) if base_real in claves_nube else 0
+                etiqueta_real_sel = st.selectbox(
+                    "Tipo de nube real (si fue incorrecta, elegí el correcto):",
+                    options=claves_nube,
+                    index=idx_pred,
+                    format_func=lambda c: catalogo_activo[c]["nombre_es"],
+                    disabled=(veredicto == "correcta"),
+                    key=f"real_{item['analisis_id']}",
+                )
+                nota_fb = st.text_input(
+                    "Nota opcional (ej. 'nube lenticular sobre sierra', 'base oscura con yunque'):",
+                    value=(fb_actual.get("feedback_nota") or "") if fb_actual else "",
+                    key=f"nota_{item['analisis_id']}",
+                )
+                c_fb1, c_fb2 = st.columns(2)
+                with c_fb1:
+                    if st.button("💾 Guardar feedback en SQLite", key=f"btn_fb_{item['analisis_id']}", use_container_width=True):
+                        es_ok = veredicto == "correcta"
+                        real_final = res.clave_nube if es_ok else etiqueta_real_sel
+                        base_datos.guardar_feedback(
+                            analisis_id=item["analisis_id"],
+                            es_correcta=es_ok,
+                            etiqueta_real=real_final,
+                            nota=nota_fb,
+                        )
+                        st.rerun()
+                with c_fb2:
+                    if st.button("💾 Guardar y reentrenar modelo", key=f"btn_fb_train_{item['analisis_id']}", use_container_width=True):
+                        es_ok = veredicto == "correcta"
+                        real_final = res.clave_nube if es_ok else etiqueta_real_sel
+                        base_datos.guardar_feedback(
+                            analisis_id=item["analisis_id"],
+                            es_correcta=es_ok,
+                            etiqueta_real=real_final,
+                            nota=nota_fb,
+                        )
+                        r_tr = clasificador_nubes.entrenar_modelo_con_feedback()
+                        if r_tr["ok"]:
+                            st.session_state["ultimo_msg_train"] = ("success", f"Feedback guardado y {r_tr['mensaje']}")
+                        else:
+                            st.session_state["ultimo_msg_train"] = ("warning", str(r_tr["mensaje"]))
+                        st.rerun()
+                st.markdown("</div>", unsafe_allow_html=True)
     else:
         st.info(
             "Subí una o varias fotos en el panel izquierdo y pulsá **🔍 Analizar y guardar en SQLite** para ver el diagnóstico y marcar si la clasificación fue correcta."
@@ -417,49 +458,88 @@ with tab_diag:
 with tab_clima:
     st.markdown('<div class="weather-card">', unsafe_allow_html=True)
     st.markdown("### 📍 Clima en Argentina · Predicción Entrenable y Patrones")
-    st.caption("Fuente gratuita: Open-Meteo (Geocoding + Pronóstico + Archivo Histórico sin API key).")
+    st.caption("Catálogo en SQLite (`localidades_argentina`) + Open-Meteo (Pronóstico y Archivo Histórico).")
 
-    c_loc1, c_loc2, c_loc3 = st.columns([2, 1, 1])
-    with c_loc1:
-        busqueda_loc = st.text_input(
-            "Ciudad o localidad de Argentina",
-            value="Villa Parque Síquiman",
-            help="Ejemplos: Villa Parque Síquiman, Córdoba, Carlos Paz, Cosquín, Bariloche, Mendoza, Rosario, Salta.",
+    provincias_disp = ["Todas"] + base_datos.listar_provincias_argentina()
+    idx_prov_cba = provincias_disp.index("Córdoba") if "Córdoba" in provincias_disp else 0
+
+    f_col1, f_col2, f_col3 = st.columns([1.2, 1.8, 1])
+    with f_col1:
+        prov_sel = st.selectbox("Provincia", options=provincias_disp, index=idx_prov_cba)
+    with f_col2:
+        texto_busq = st.text_input(
+            "Buscar localidad o ciudad (SQLite + Open-Meteo)",
+            value="",
+            placeholder="Ej: Bialet Massé, Síquiman, Cosquín, Bariloche...",
         )
-    with c_loc2:
+    with f_col3:
         ventana_sel = st.selectbox(
             "Ventana de patrones",
             options=["semana", "mes", "año"],
             format_func=lambda v: {"semana": "Semana (7 días)", "mes": "Mes (30 días)", "año": "Año (365 días)"}[v],
         )
-    with c_loc3:
+
+    candidatas_loc = pronostico_argentina.buscar_localidades_argentina(
+        consulta=texto_busq,
+        provincia=prov_sel,
+    )
+    if not candidatas_loc:
+        candidatas_loc = pronostico_argentina.buscar_localidades_argentina(consulta="", provincia="Todas")
+
+    l_col1, l_col2 = st.columns([2.5, 1])
+    with l_col1:
+        idx_loc_def = 0
+        for idx_c, c_item in enumerate(candidatas_loc):
+            if "bialet" in c_item["localidad"].lower():
+                idx_loc_def = idx_c
+                break
+        loc_sel = st.selectbox(
+            "Seleccioná la localidad",
+            options=candidatas_loc,
+            index=idx_loc_def,
+            format_func=lambda item: f"{item['etiqueta']} ({item['latitud']:.4f}, {item['longitud']:.4f})",
+        )
+    with l_col2:
         st.write("")
         st.write("")
         consultar_clima_btn = st.button("🌐 Consultar clima y patrones", type="primary", use_container_width=True)
 
-    if consultar_clima_btn:
-        try:
-            locs = pronostico_argentina.buscar_localidades_argentina(busqueda_loc)
-            if not locs:
-                st.warning("No se encontraron localidades en Argentina con ese nombre.")
+    with st.expander("➕ Agregar o actualizar localidad en SQLite"):
+        a_col1, a_col2, a_col3, a_col4 = st.columns(4)
+        with a_col1:
+            n_prov = st.text_input("Nueva/existente Provincia", value="Córdoba")
+        with a_col2:
+            n_loc = st.text_input("Nombre de Localidad", value="")
+        with a_col3:
+            n_lat = st.number_input("Latitud", value=-31.3167, format="%.4f")
+        with a_col4:
+            n_lon = st.number_input("Longitud", value=-64.4667, format="%.4f")
+        if st.button("💾 Guardar localidad en SQLite"):
+            if n_prov.strip() and n_loc.strip():
+                base_datos.guardar_localidad_argentina(n_prov, n_loc, n_lat, n_lon)
+                st.success(f"Guardada {n_loc.strip()}, {n_prov.strip()} en SQLite.")
+                st.rerun()
             else:
-                loc_elegida = locs[0]
-                pack = pronostico_argentina.obtener_datos_clima_open_meteo(
-                    latitud=loc_elegida["latitud"],
-                    longitud=loc_elegida["longitud"],
-                    ventana_patron=ventana_sel,
-                )
-                df_hist = pronostico_argentina.construir_df_historico(pack["archive"])
-                df_pron = pronostico_argentina.construir_df_pronostico_diario(pack["forecast"])
-                stats = pronostico_argentina.detectar_estadisticas_y_patrones(df_hist, ventana_sel)
-                st.session_state.clima_consulta = {
-                    "loc": loc_elegida,
-                    "forecast": pack["forecast"],
-                    "df_hist": df_hist,
-                    "df_pron": df_pron,
-                    "stats": stats,
-                    "ventana": ventana_sel,
-                }
+                st.warning("Completá provincia y localidad.")
+
+    if consultar_clima_btn and loc_sel:
+        try:
+            pack = pronostico_argentina.obtener_datos_clima_open_meteo(
+                latitud=loc_sel["latitud"],
+                longitud=loc_sel["longitud"],
+                ventana_patron=ventana_sel,
+            )
+            df_hist = pronostico_argentina.construir_df_historico(pack["archive"])
+            df_pron = pronostico_argentina.construir_df_pronostico_diario(pack["forecast"])
+            stats = pronostico_argentina.detectar_estadisticas_y_patrones(df_hist, ventana_sel)
+            st.session_state.clima_consulta = {
+                "loc": loc_sel,
+                "forecast": pack["forecast"],
+                "df_hist": df_hist,
+                "df_pron": df_pron,
+                "stats": stats,
+                "ventana": ventana_sel,
+            }
         except Exception as exc:
             st.error(f"Error consultando Open-Meteo: {exc}")
 

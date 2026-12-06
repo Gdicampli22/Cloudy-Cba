@@ -11,6 +11,45 @@ from PIL import Image
 
 DB_PATH = Path(__file__).resolve().parent / "skylens.db"
 
+LOCALIDADES_INICIALES_AR: List[Dict[str, Any]] = [
+    {"provincia": "Córdoba", "localidad": "Bialet Massé", "latitud": -31.3167, "longitud": -64.4667},
+    {"provincia": "Córdoba", "localidad": "Villa Parque Síquiman", "latitud": -31.3417, "longitud": -64.4583},
+    {"provincia": "Córdoba", "localidad": "Córdoba", "latitud": -31.4201, "longitud": -64.1888},
+    {"provincia": "Córdoba", "localidad": "Villa Carlos Paz", "latitud": -31.4241, "longitud": -64.4978},
+    {"provincia": "Córdoba", "localidad": "Cosquín", "latitud": -31.2447, "longitud": -64.4658},
+    {"provincia": "Córdoba", "localidad": "La Falda", "latitud": -31.0872, "longitud": -64.4889},
+    {"provincia": "Córdoba", "localidad": "Alta Gracia", "latitud": -31.6528, "longitud": -64.4283},
+    {"provincia": "Córdoba", "localidad": "Río Cuarto", "latitud": -33.1232, "longitud": -64.3493},
+    {"provincia": "Córdoba", "localidad": "Villa María", "latitud": -32.4075, "longitud": -63.2406},
+    {"provincia": "Buenos Aires", "localidad": "Ciudad Autónoma de Buenos Aires", "latitud": -34.6037, "longitud": -58.3816},
+    {"provincia": "Buenos Aires", "localidad": "La Plata", "latitud": -34.9205, "longitud": -57.9536},
+    {"provincia": "Buenos Aires", "localidad": "Mar del Plata", "latitud": -38.0055, "longitud": -57.5426},
+    {"provincia": "Buenos Aires", "localidad": "Bahía Blanca", "latitud": -38.7196, "longitud": -62.2724},
+    {"provincia": "Santa Fe", "localidad": "Rosario", "latitud": -32.9468, "longitud": -60.6393},
+    {"provincia": "Santa Fe", "localidad": "Santa Fe", "latitud": -31.6333, "longitud": -60.7000},
+    {"provincia": "Mendoza", "localidad": "Mendoza", "latitud": -32.8895, "longitud": -68.8458},
+    {"provincia": "Mendoza", "localidad": "San Rafael", "latitud": -34.6177, "longitud": -68.3301},
+    {"provincia": "Río Negro", "localidad": "San Carlos de Bariloche", "latitud": -41.1335, "longitud": -71.3103},
+    {"provincia": "Salta", "localidad": "Salta", "latitud": -24.7821, "longitud": -65.4232},
+    {"provincia": "Jujuy", "localidad": "San Salvador de Jujuy", "latitud": -24.1858, "longitud": -65.2995},
+    {"provincia": "Tucumán", "localidad": "San Miguel de Tucumán", "latitud": -26.8083, "longitud": -65.2176},
+    {"provincia": "Neuquén", "localidad": "Neuquén", "latitud": -38.9516, "longitud": -68.0591},
+    {"provincia": "Chubut", "localidad": "Puerto Madryn", "latitud": -42.7692, "longitud": -65.0385},
+    {"provincia": "Santa Cruz", "localidad": "El Calafate", "latitud": -50.3379, "longitud": -72.2648},
+    {"provincia": "Tierra del Fuego", "localidad": "Ushuaia", "latitud": -54.8019, "longitud": -68.3030},
+    {"provincia": "Entre Ríos", "localidad": "Paraná", "latitud": -31.7319, "longitud": -60.5238},
+    {"provincia": "Corrientes", "localidad": "Corrientes", "latitud": -27.4692, "longitud": -58.8306},
+    {"provincia": "Misiones", "localidad": "Posadas", "latitud": -27.3671, "longitud": -55.8961},
+    {"provincia": "San Luis", "localidad": "San Luis", "latitud": -33.2950, "longitud": -66.3356},
+    {"provincia": "San Juan", "localidad": "San Juan", "latitud": -31.5375, "longitud": -68.5364},
+    {"provincia": "La Rioja", "localidad": "La Rioja", "latitud": -29.4131, "longitud": -66.8558},
+    {"provincia": "Catamarca", "localidad": "San Fernando del Valle de Catamarca", "latitud": -28.4696, "longitud": -65.7852},
+    {"provincia": "Santiago del Estero", "localidad": "Santiago del Estero", "latitud": -27.7834, "longitud": -64.2642},
+    {"provincia": "Chaco", "localidad": "Resistencia", "latitud": -27.4514, "longitud": -58.9867},
+    {"provincia": "Formosa", "localidad": "Formosa", "latitud": -26.1849, "longitud": -58.1731},
+    {"provincia": "La Pampa", "localidad": "Santa Rosa", "latitud": -36.6167, "longitud": -64.2833},
+]
+
 
 def _ahora_iso() -> str:
     return datetime.now(timezone.utc).isoformat()
@@ -70,6 +109,15 @@ def inicializar_bd(db_path: Path = DB_PATH) -> None:
                 detalle TEXT DEFAULT ''
             );
 
+            CREATE TABLE IF NOT EXISTS localidades_argentina (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                provincia TEXT NOT NULL,
+                localidad TEXT NOT NULL,
+                latitud REAL NOT NULL,
+                longitud REAL NOT NULL,
+                UNIQUE(provincia, localidad)
+            );
+
             CREATE TABLE IF NOT EXISTS predicciones_clima (
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
                 creado_en TEXT NOT NULL,
@@ -99,7 +147,85 @@ def inicializar_bd(db_path: Path = DB_PATH) -> None:
             );
             """
         )
+
+        for item in LOCALIDADES_INICIALES_AR:
+            conn.execute(
+                """
+                INSERT OR IGNORE INTO localidades_argentina (provincia, localidad, latitud, longitud)
+                VALUES (?, ?, ?, ?)
+                """,
+                (item["provincia"], item["localidad"], float(item["latitud"]), float(item["longitud"])),
+            )
         conn.commit()
+
+
+def guardar_localidad_argentina(
+    provincia: str,
+    localidad: str,
+    latitud: float,
+    longitud: float,
+    db_path: Path = DB_PATH,
+) -> None:
+    inicializar_bd(db_path)
+    with _conectar(db_path) as conn:
+        conn.execute(
+            """
+            INSERT INTO localidades_argentina (provincia, localidad, latitud, longitud)
+            VALUES (?, ?, ?, ?)
+            ON CONFLICT(provincia, localidad) DO UPDATE SET
+                latitud = excluded.latitud,
+                longitud = excluded.longitud
+            """,
+            (provincia.strip(), localidad.strip(), float(latitud), float(longitud)),
+        )
+        conn.commit()
+
+
+def listar_provincias_argentina(db_path: Path = DB_PATH) -> List[str]:
+    inicializar_bd(db_path)
+    with _conectar(db_path) as conn:
+        filas = conn.execute(
+            "SELECT DISTINCT provincia FROM localidades_argentina ORDER BY provincia ASC"
+        ).fetchall()
+    return [str(r["provincia"]) for r in filas]
+
+
+def buscar_localidades_bd(
+    filtro_texto: str = "",
+    provincia: Optional[str] = None,
+    db_path: Path = DB_PATH,
+) -> List[Dict[str, Any]]:
+    inicializar_bd(db_path)
+    query = "SELECT id, provincia, localidad, latitud, longitud FROM localidades_argentina WHERE 1=1"
+    params: List[Any] = []
+    if provincia and provincia != "Todas":
+        query += " AND provincia = ?"
+        params.append(provincia)
+    texto = (filtro_texto or "").strip()
+    if texto:
+        query += " AND (LOWER(localidad) LIKE ? OR LOWER(provincia) LIKE ?)"
+        patron = f"%{texto.lower()}%"
+        params.extend([patron, patron])
+    query += " ORDER BY provincia ASC, localidad ASC"
+
+    with _conectar(db_path) as conn:
+        filas = conn.execute(query, params).fetchall()
+
+    salida: List[Dict[str, Any]] = []
+    for r in filas:
+        loc = str(r["localidad"])
+        prov = str(r["provincia"])
+        salida.append(
+            {
+                "id": int(r["id"]),
+                "etiqueta": f"{loc}, {prov}",
+                "localidad": loc,
+                "provincia": prov,
+                "latitud": float(r["latitud"]),
+                "longitud": float(r["longitud"]),
+            }
+        )
+    return salida
 
 
 def guardar_config(clave: str, valor: str, db_path: Path = DB_PATH) -> None:
