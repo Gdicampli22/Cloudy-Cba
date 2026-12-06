@@ -3,6 +3,7 @@ pillow
 numpy
 scipy
 pandas
+plotly
 scikit-learn
 joblib
 google-genai
