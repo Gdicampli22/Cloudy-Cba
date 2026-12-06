@@ -86,11 +86,33 @@ st.markdown(
             padding: 0.8rem 1rem;
             margin: 0.6rem 0;
         }
+        .wsp-plus-hint {
+            display: flex;
+            align-items: center;
+            gap: 0.55rem;
+            font-weight: 600;
+            color: #124570;
+            margin-bottom: 0.35rem;
+        }
+        .wsp-circle-badge {
+            display: inline-flex;
+            align-items: center;
+            justify-content: center;
+            width: 30px;
+            height: 30px;
+            border-radius: 50%;
+            background: #25d366;
+            color: #ffffff;
+            font-size: 1.25rem;
+            font-weight: 700;
+            line-height: 1;
+            box-shadow: 0 3px 10px rgba(37, 211, 102, 0.35);
+        }
     </style>
     <div class="atm-banner">
         <h1>⛅ SkyLens · Clasificador, Entrenamiento, Clima y Patrones</h1>
         <p>Géneros nubosos, feedback y reentrenamiento en SQLite, pronóstico en Argentina y patrones semana/mes/año</p>
-        <span class="step-pill">1. Subí fotos o elegí ciudad</span>
+        <span class="step-pill">1. Subí o sacá fotos (+)</span>
         <span class="step-pill">2. Analizá o predecí</span>
         <span class="step-pill">3. Verificá aciertos y entrená</span>
     </div>
@@ -102,6 +124,8 @@ if "resultados_sesion" not in st.session_state:
     st.session_state.resultados_sesion = []
 if "clima_consulta" not in st.session_state:
     st.session_state.clima_consulta = None
+if "camara_abierta" not in st.session_state:
+    st.session_state.camara_abierta = False
 
 api_guardada = base_datos.obtener_config(
     "gemini_api_key", os.environ.get("GEMINI_API_KEY", "")
@@ -117,8 +141,27 @@ with st.sidebar:
         "1. Seleccioná una o varias fotos",
         type=["jpg", "jpeg", "png", "webp"],
         accept_multiple_files=True,
-        help="Podés analizar una o varias imágenes y luego corregir las que fallen.",
+        help="Podés analizar una o varias imágenes adjuntas y/o sacadas con cámara.",
     )
+
+    st.markdown(
+        '<div class="wsp-plus-hint"><span class="wsp-circle-badge">+</span><span>Sacar foto con cámara</span></div>',
+        unsafe_allow_html=True,
+    )
+    if st.button(
+        "➕ Abrir/cerrar cámara" if not st.session_state.camara_abierta else "✖ Ocultar cámara",
+        key="btn_wsp_plus_cam",
+        use_container_width=True,
+    ):
+        st.session_state.camara_abierta = not st.session_state.camara_abierta
+        st.rerun()
+
+    foto_camara = None
+    if st.session_state.camara_abierta:
+        foto_camara = st.camera_input(
+            "Capturá una foto del cielo",
+            key="camara_wsp_input",
+        )
 
     modos_opciones = ["auto", "gemini", "entrenado", "rapido", "hf"]
     idx_modo = modos_opciones.index(modo_guardado) if modo_guardado in modos_opciones else 0
@@ -151,11 +194,20 @@ with st.sidebar:
         base_datos.guardar_config("modo_motor", modo_motor)
         st.success("Configuración guardada en SQLite.")
 
+    lote_entrada = []
+    if archivos:
+        for a in archivos:
+            a.seek(0)
+            lote_entrada.append((a.name, a.size, a))
+    if foto_camara is not None:
+        foto_camara.seek(0)
+        lote_entrada.append(("captura_camara.jpg", foto_camara.size, foto_camara))
+
     analizar_btn = st.button(
         "🔍 Analizar y guardar en SQLite",
         type="primary",
         use_container_width=True,
-        disabled=not archivos,
+        disabled=not lote_entrada,
     )
 
     st.divider()
@@ -169,7 +221,7 @@ with st.sidebar:
         else:
             st.warning(res_train["mensaje"])
 
-if analizar_btn and archivos:
+if analizar_btn and lote_entrada:
     importlib.reload(catalogo_nubes)
     importlib.reload(clasificador_nubes)
 
@@ -178,14 +230,14 @@ if analizar_btn and archivos:
     base_datos.guardar_config("modo_motor", modo_motor)
 
     catalogo = catalogo_nubes.CATALOGO_NUBES
-    total_fotos = len(archivos)
+    total_fotos = len(lote_entrada)
     barra = st.progress(0, text="Preparando análisis...")
     estado_txt = st.empty()
     nuevos_resultados = []
 
-    for i, archivo in enumerate(archivos):
-        archivo.seek(0)
-        peso_kb = round(archivo.size / 1024, 1)
+    for i, (nombre_item, tam_bytes, fuente_item) in enumerate(lote_entrada):
+        fuente_item.seek(0)
+        peso_kb = round(float(tam_bytes or 0) / 1024, 1)
         base_pct = int((i / total_fotos) * 100)
         span_pct = max(1, int(100 / total_fotos))
 
@@ -203,8 +255,8 @@ if analizar_btn and archivos:
             barra.progress(pct_global, text=texto)
             estado_txt.caption(texto)
 
-        _cb(0, f"Cargando {archivo.name}...")
-        img = Image.open(archivo)
+        _cb(0, f"Cargando {nombre_item}...")
+        img = Image.open(fuente_item)
         res = clasificador_nubes.clasificar_imagen_nube(
             img,
             modo=modo_motor,
@@ -214,7 +266,7 @@ if analizar_btn and archivos:
         )
         ficha = catalogo[res.clave_nube]
         analisis_id = base_datos.guardar_analisis(
-            nombre_archivo=archivo.name,
+            nombre_archivo=nombre_item,
             peso_kb=peso_kb,
             modo_solicitado=modo_motor,
             metodo_usado=res.metodo,
@@ -230,7 +282,7 @@ if analizar_btn and archivos:
         nuevos_resultados.append(
             {
                 "analisis_id": analisis_id,
-                "nombre": archivo.name,
+                "nombre": nombre_item,
                 "peso_kb": peso_kb,
                 "imagen": img,
                 "res": res,
@@ -452,7 +504,7 @@ with tab_diag:
                 st.markdown("</div>", unsafe_allow_html=True)
     else:
         st.info(
-            "Subí una o varias fotos en el panel izquierdo y pulsá **🔍 Analizar y guardar en SQLite** para ver el diagnóstico y marcar si la clasificación fue correcta."
+            "Subí una o varias fotos o usá el botón **+** de cámara en el panel izquierdo y pulsá **🔍 Analizar y guardar en SQLite**."
         )
 
 with tab_clima:
