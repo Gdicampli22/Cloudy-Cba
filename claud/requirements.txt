@@ -1,0 +1,12 @@
+streamlit>=1.50
+plotly
+pillow
+numpy
+scipy
+pandas
+scikit-learn
+joblib
+google-genai
+torch
+torchvision
+transformers

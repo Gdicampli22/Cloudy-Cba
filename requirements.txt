@@ -4,6 +4,7 @@ numpy
 scipy
 pandas
 plotly
+folium
 scikit-learn
 joblib
 google-genai
